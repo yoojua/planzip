@@ -39,17 +39,36 @@ Set-Location .\backend
 
 ## 3. MySQL과 Redis 직접 준비
 
-아래는 개발자가 직접 실행할 로컬 인프라 예시다. MySQL에는 업무 데이터를 유지하고, Redis는 후속 인증 챕터에서 Refresh 상태를 저장한다. 이 구성의 Redis는 재시작 시 상태가 비워진다. 두 서비스의 호스트 포트는 루프백에만 공개한다. [Docker 포트 설정](https://docs.docker.com/engine/network/port-publishing/)
+### 3.1. PowerShell에서 준비 폴더 열기
 
-1. PowerShell에서 아래 명령으로 저장소 밖의 준비 폴더를 연다.
+이 예시에서는 Compose 설정과 개발용 비밀번호 파일을 저장소 밖의 같은 폴더에 둔다. Docker Desktop을 실행하고 PowerShell에서 다음 명령을 입력한다.
 
 ~~~powershell
 $infraDir = Join-Path $env:LOCALAPPDATA 'planzip\infra'
 New-Item -ItemType Directory -Path $infraDir -Force | Out-Null
 Set-Location $infraDir
+Get-Location
 ~~~
 
-2. 그 폴더에 `mysql-root.txt`와 `mysql-app.txt`를 만들고, 각각 다른 개발용 비밀번호를 한 줄로 저장한다(UTF-8, BOM 없음). 같은 폴더에 아래 내용을 `compose.yaml`로 저장한다. 각 서비스는 필요한 비밀번호 파일만 마운트한다. [Compose 시크릿](https://docs.docker.com/compose/how-tos/use-secrets/) · [MySQL 이미지 환경 설정](https://hub.docker.com/_/mysql)
+경로가 `C:\Users\JUA\AppData\Local\planzip\infra`로 표시되면 준비가 끝났다. 이후 명령은 이 폴더에서 실행한다.
+
+### 3.2. 비밀번호 파일 2개와 compose.yaml 준비하기
+
+**① 파일을 만든다.** 아래 명령은 없는 파일만 생성하므로 이전에 입력한 비밀번호와 설정을 그대로 사용할 수 있다.
+
+~~~powershell
+foreach ($file in 'mysql-root.txt', 'mysql-app.txt', 'compose.yaml') {
+    if (-not (Test-Path -LiteralPath $file)) {
+        New-Item -ItemType File -Path $file | Out-Null
+    }
+}
+~~~
+
+**② MySQL 비밀번호를 저장한다.** 먼저 `notepad .\mysql-root.txt`로 관리자용 파일을 열고, 관리자 비밀번호만 한 줄로 입력한다. 따옴표나 `password=` 접두어 없이 입력하고 마지막 글자 바로 뒤에서 `Ctrl+S`로 저장한다. 인코딩은 UTF-8(BOM 없음)을 사용한다.
+
+이어서 `notepad .\mysql-app.txt`를 열어 다른 비밀번호를 같은 방법으로 저장한다. 이 값은 아래에서 SQL을 실행하거나 DBeaver로 접속할 때 쓰는 **`planzip` 앱 계정의 비밀번호**다. 이미 초기화한 MySQL 볼륨에서는 이 파일을 바꿔도 기존 계정의 비밀번호가 자동 변경되지 않는다.
+
+**③ `notepad .\compose.yaml`을 열고 다음 내용을 저장한다.** MySQL은 첫 기동 때 `planzip` 데이터베이스와 앱 계정을 만들고, 데이터를 `mysql_data` 볼륨에 보관한다. Redis는 후속 인증 챕터에서 Refresh 상태를 보관하며 이 로컬 설정에서는 재시작하면 데이터가 비워진다. [Compose 시크릿](https://docs.docker.com/compose/how-tos/use-secrets/) · [MySQL 이미지 환경 설정](https://hub.docker.com/_/mysql)
 
 ~~~yaml
 name: planzip-local
@@ -57,7 +76,7 @@ services:
   mysql:
     image: mysql:8.0.46
     ports:
-      - "127.0.0.1:3306:3306"
+      - "127.0.0.1:3307:3306"
     environment:
       MYSQL_DATABASE: planzip
       MYSQL_USER: planzip
@@ -82,15 +101,51 @@ volumes:
   mysql_data:
 ~~~
 
-3. 같은 PowerShell에서 실행한다. MySQL은 첫 기동 시 초기화가 끝날 때까지 잠시 걸린다.
+`127.0.0.1:3307:3306`에서 `3307`은 Windows에서 접속할 포트이고, `3306`은 컨테이너 안에서 MySQL이 사용하는 포트다. 두 서비스 모두 이 PC의 루프백 주소에만 포트를 공개한다. [Docker 포트 설정](https://docs.docker.com/engine/network/port-publishing/)
+
+**④ 파일 이름과 설정을 확인한다.**
+
+~~~powershell
+Get-ChildItem -File | Select-Object Name, Length
+docker compose config --quiet
+~~~
+
+세 파일의 이름이 위와 같고 각각의 `Length`가 0보다 큰지 확인한다. Compose 검사에서 오류 메시지 없이 프롬프트로 돌아오면 다음 단계로 진행한다.
+
+### 3.3. 컨테이너 실행과 접속 확인
+
+**① 두 서비스를 실행한다.**
 
 ~~~powershell
 docker compose up -d
 docker compose ps
-docker compose exec mysql mysql -u planzip -p -D planzip -e "SELECT 1"
+~~~
+
+`mysql`과 `redis` 두 행에서 상태가 `Up`인지 확인한다. MySQL의 포트 표시는 `127.0.0.1:3307->3306/tcp`, Redis는 `127.0.0.1:6379->6379/tcp`다.
+
+이전에 `127.0.0.1:3306`에서 `ports are not available` 오류가 났고 Redis만 떠 있다면, `compose.yaml`의 MySQL 포트가 위 예시처럼 `127.0.0.1:3307:3306`으로 저장됐는지 확인한다. 다음 명령으로 MySQL에만 변경을 적용한다.
+
+~~~powershell
+docker compose up -d mysql
+docker compose ps
+~~~
+
+**② 앱 계정으로 SQL을 실행한다.**
+
+~~~powershell
+docker compose exec mysql mysql -u planzip -p -D planzip -e "SELECT 1;"
+~~~
+
+`Enter password:`가 뜨면 `mysql-app.txt`에 저장한 비밀번호를 입력하고 Enter를 누른다. 입력하는 동안 화면에 글자나 별표가 표시되지 않는 것이 정상이다. 결과 표에 **`1`**이 나오면 앱 계정으로 `planzip` 데이터베이스에 접속해 SQL을 실행한 것이다. 이 명령은 컨테이너 안에서 실행되므로 Windows 포트를 지정할 필요가 없다.
+
+첫 기동 직후 연결 오류가 나면 `docker compose logs --tail 30 mysql`로 초기화 상태를 확인하고, 서버가 준비된 뒤 SQL 명령을 다시 실행한다. Windows의 DBeaver에서는 호스트 `127.0.0.1`, 포트 **`3307`**, 데이터베이스와 사용자 `planzip`, 앱 계정 비밀번호로 접속한다.
+
+**③ Redis 응답을 확인한다.**
+
+~~~powershell
 docker compose exec redis redis-cli PING
 ~~~
 
-MySQL 프롬프트에 앱 계정의 비밀번호를 입력해 `1`을, Redis에서 `PONG`을 확인한다. DBeaver는 호스트 `127.0.0.1`, 포트 `3306`, 데이터베이스·사용자 `planzip`으로 접속한다. 사용 후 `docker compose stop`으로 멈춘다. 기존 MySQL 볼륨에는 최초 초기화 때의 계정과 비밀번호가 유지된다.
+**MySQL에서 `1`, Redis에서 `PONG`이 나오면 검증 완료다.** 실습이 끝나면 같은 폴더에서 `docker compose stop`으로 두 서비스를 멈춘다.
 
 개발 비밀번호와 인증서 개인 키는 이 PC의 저장소 외부에 둔다. 이후 배포 환경은 별도의 비밀값을 주입하고, 프론트엔드에 전달되는 `VITE_*` 변수에는 공개 가능한 값만 넣는다.

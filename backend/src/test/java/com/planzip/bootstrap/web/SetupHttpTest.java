@@ -11,6 +11,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import tools.jackson.databind.json.JsonMapper;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.availability.AvailabilityChangeEvent;
+import org.springframework.boot.availability.ReadinessState;
+import org.springframework.context.ApplicationContext;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -68,5 +73,29 @@ class SetupHttpTest {
         var requestId = response.headers().firstValue("X-Request-Id").orElseThrow();
         UUID.fromString(requestId);
         assertThat(body.get("requestId").asString()).isEqualTo(requestId);
+    }
+
+    @Test
+    void refusingTrafficChangesReadinessWhileLivenessStaysUp(
+            @Autowired ApplicationContext context) throws Exception {
+        assertProbe("readiness", 200, "UP");
+
+        try {
+            AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC);
+
+            assertProbe("readiness", 503, "OUT_OF_SERVICE");
+            assertProbe("liveness", 200, "UP");
+        } finally {
+            AvailabilityChangeEvent.publish(context, ReadinessState.ACCEPTING_TRAFFIC);
+        }
+    }
+
+    private void assertProbe(String probe, int expectedCode, String expectedStatus)
+            throws Exception {
+        var response = send("GET", "/actuator/health/" + probe);
+
+        assertThat(response.statusCode()).isEqualTo(expectedCode);
+        assertThat(json.readTree(response.body()).get("status").asString())
+                .isEqualTo(expectedStatus);
     }
 }

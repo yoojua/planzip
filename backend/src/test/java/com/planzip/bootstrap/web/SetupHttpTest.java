@@ -83,7 +83,7 @@ class SetupHttpTest {
         try {
             AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC);
 
-            assertProbe("readiness", 200, "OUT_OF_SERVICE");
+            assertProbe("readiness", 503, "OUT_OF_SERVICE");
             assertProbe("liveness", 200, "UP");
         } finally {
             AvailabilityChangeEvent.publish(context, ReadinessState.ACCEPTING_TRAFFIC);
